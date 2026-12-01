@@ -9,6 +9,7 @@ const links = [
     { label: 'Progress', href: '/dashboard/progress' },
     { label: 'Programs', href: '/dashboard/programs' },
     { label: 'AI Coach', href: '/dashboard/coach' },
+    { label: 'Profile', href: '/dashboard/profile' },
   ]
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -65,12 +66,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             borderRadius: 8, padding: '7px 14px', color: 'rgba(255,255,255,0.5)',
             fontSize: 13, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif"
           }}>Sign out</button>
-          <div style={{
+          <Link href="/dashboard/profile" title="Profile" style={{
             width: 32, height: 32, borderRadius: '50%',
             background: 'linear-gradient(135deg,#63ffb4,#63b4ff)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 13, fontWeight: 700, color: '#080808'
-          }}>Z</div>
+            fontSize: 13, fontWeight: 700, color: '#080808', textDecoration: 'none'
+          }}>Z</Link>
         </div>
       </nav>
 

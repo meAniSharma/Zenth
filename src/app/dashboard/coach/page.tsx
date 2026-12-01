@@ -42,6 +42,19 @@ export default function Coach() {
   }, [messages])
 
   async function buildContext() {
+    const { data: { user } } = await supabase.auth.getUser()
+    let profileCtx = ''
+    if (user) {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('full_name, goal, weight_unit')
+        .eq('id', user.id)
+        .single()
+      if (profile) {
+        profileCtx = `User profile: Name=${profile.full_name || 'Athlete'}, Goal=${profile.goal || 'General Fitness'}, Preferred unit=${profile.weight_unit || 'kg'}\n\n`
+      }
+    }
+
     const { data: workouts } = await supabase
       .from('workouts')
       .select('id, name, started_at, finished_at')
@@ -50,11 +63,11 @@ export default function Coach() {
       .limit(10)
 
     if (!workouts?.length) {
-      setContext('User has no workout history yet.')
+      setContext(`${profileCtx}User has no workout history yet.`)
       return
     }
 
-    let ctx = `User's recent workouts (last ${workouts.length}):\n`
+    let ctx = `${profileCtx}User's recent workouts (last ${workouts.length}):\n`
     for (const w of workouts) {
       const duration = w.finished_at
         ? Math.round((new Date(w.finished_at).getTime() - new Date(w.started_at).getTime()) / 60000)
