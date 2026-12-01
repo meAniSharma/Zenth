@@ -32,8 +32,36 @@ function ActiveWorkout() {
 
   async function fetchWorkout() {
     if (!workoutId) return
-    const { data } = await supabase.from('workouts').select('name').eq('id', workoutId).single()
-    if (data) setWorkoutName(data.name)
+    const [{ data: workoutData }, { data: weData }] = await Promise.all([
+      supabase.from('workouts').select('name').eq('id', workoutId).single(),
+      supabase
+        .from('workout_exercises')
+        .select('id, order_index, exercise:exercises(id, name, muscle_group, equipment), sets(id, set_number, weight, reps, completed)')
+        .eq('workout_id', workoutId)
+        .order('order_index'),
+    ])
+    if (workoutData) setWorkoutName(workoutData.name)
+    if (weData && weData.length > 0) {
+      const loaded: WorkoutExercise[] = (weData as any[])
+        .filter((we) => we.exercise)
+        .map((we) => ({
+          id: we.id,
+          exercise: we.exercise,
+          sets:
+            we.sets && we.sets.length > 0
+              ? [...we.sets]
+                  .sort((a: any, b: any) => a.set_number - b.set_number)
+                  .map((s: any) => ({
+                    id: s.id,
+                    set_number: s.set_number,
+                    weight: s.weight ? String(s.weight) : '',
+                    reps: s.reps ? String(s.reps) : '',
+                    completed: Boolean(s.completed),
+                  }))
+              : [{ set_number: 1, weight: '', reps: '', completed: false }],
+        }))
+      setExercises(loaded)
+    }
   }
 
   async function fetchExercises() {

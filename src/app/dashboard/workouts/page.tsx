@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
+import { ProgramRow, ProgramExerciseRow, startWorkoutFromProgramDay } from '@/lib/programs'
 
 type Workout = {
   id: string
@@ -14,13 +15,25 @@ export default function Workouts() {
   const [workouts, setWorkouts] = useState<Workout[]>([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
+  const [modalView, setModalView] = useState<'choice' | 'template'>('choice')
   const [workoutName, setWorkoutName] = useState('')
+  const [programs, setPrograms] = useState<ProgramRow[]>([])
+  const [startingTemplate, setStartingTemplate] = useState(false)
   const supabase = createClient()
   const router = useRouter()
 
   useEffect(() => {
     fetchWorkouts()
+    fetchPrograms()
   }, [])
+
+  async function fetchPrograms() {
+    const { data } = await supabase
+      .from('programs')
+      .select('id, name, description, days_per_week, is_active, created_at, program_exercises(id, day_label, order_index, target_sets, target_reps, exercise:exercises(id, name, muscle_group, equipment))')
+      .order('created_at', { ascending: false })
+    setPrograms((data as unknown as ProgramRow[]) || [])
+  }
 
   async function fetchWorkouts() {
     const { data } = await supabase
@@ -31,7 +44,7 @@ export default function Workouts() {
     setLoading(false)
   }
 
-  async function startWorkout(blank: boolean) {
+  async function startWorkout() {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return
 
@@ -44,6 +57,29 @@ export default function Workouts() {
 
     if (error || !data) return
     router.push(`/dashboard/workouts/active?id=${data.id}`)
+  }
+
+  async function startFromTemplate(program: ProgramRow, dayLabel: string, dayExercises: ProgramExerciseRow[]) {
+    setStartingTemplate(true)
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { setStartingTemplate(false); return }
+
+    const name = workoutName.trim() || `${program.name} — ${dayLabel}`
+    const workoutId = await startWorkoutFromProgramDay(supabase, user.id, name, dayExercises)
+    if (workoutId) {
+      router.push(`/dashboard/workouts/active?id=${workoutId}`)
+    } else {
+      setStartingTemplate(false)
+    }
+  }
+
+  function groupProgramDays(list: ProgramExerciseRow[]) {
+    const map: Record<string, ProgramExerciseRow[]> = {}
+    for (const item of [...list].sort((a, b) => a.order_index - b.order_index)) {
+      if (!map[item.day_label]) map[item.day_label] = []
+      map[item.day_label].push(item)
+    }
+    return Object.entries(map)
   }
 
   function formatDate(dateStr: string) {
@@ -120,33 +156,85 @@ export default function Workouts() {
         <div style={{
           position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(10px)',
           zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center'
-        }} onClick={() => setShowModal(false)}>
+        }} onClick={() => { setShowModal(false); setModalView('choice') }}>
           <div onClick={e => e.stopPropagation()} style={{
             background: '#111', border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: 20, padding: 36, width: 420
+            borderRadius: 20, padding: 36, width: 460, maxWidth: '92vw', maxHeight: '85vh', overflowY: 'auto'
           }}>
-            <h2 style={{ fontFamily: "'Syne',sans-serif", fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Start Workout</h2>
-            <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)', marginBottom: 24 }}>Name your session or leave blank</p>
+            {modalView === 'choice' ? (
+              <>
+                <h2 style={{ fontFamily: "'Syne',sans-serif", fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Start Workout</h2>
+                <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)', marginBottom: 24 }}>Name your session or leave blank</p>
 
-            <input
-              placeholder="e.g. Push Day, Leg Day..."
-              value={workoutName}
-              onChange={e => setWorkoutName(e.target.value)}
-              style={{ marginBottom: 24 }}
-            />
+                <input
+                  placeholder="e.g. Push Day, Leg Day..."
+                  value={workoutName}
+                  onChange={e => setWorkoutName(e.target.value)}
+                  style={{ marginBottom: 24 }}
+                />
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <button onClick={() => startWorkout(true)} style={{
-                background: 'linear-gradient(135deg,#63ffb4,#63b4ff)', border: 'none',
-                borderRadius: 12, padding: '14px', fontFamily: "'Syne',sans-serif",
-                fontSize: 14, fontWeight: 700, color: '#080808', cursor: 'pointer'
-              }}>Blank Workout</button>
-              <button onClick={() => startWorkout(false)} style={{
-                background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: 12, padding: '14px', fontFamily: "'Syne',sans-serif",
-                fontSize: 14, fontWeight: 700, color: '#fff', cursor: 'pointer'
-              }}>From Template</button>
-            </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <button onClick={() => startWorkout()} style={{
+                    background: 'linear-gradient(135deg,#63ffb4,#63b4ff)', border: 'none',
+                    borderRadius: 12, padding: '14px', fontFamily: "'Syne',sans-serif",
+                    fontSize: 14, fontWeight: 700, color: '#080808', cursor: 'pointer'
+                  }}>Blank Workout</button>
+                  <button onClick={() => setModalView('template')} style={{
+                    background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)',
+                    borderRadius: 12, padding: '14px', fontFamily: "'Syne',sans-serif",
+                    fontSize: 14, fontWeight: 700, color: '#fff', cursor: 'pointer'
+                  }}>From Template</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <button onClick={() => setModalView('choice')} style={{
+                  background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
+                  fontSize: 12, cursor: 'pointer', marginBottom: 14, padding: 0
+                }}>← Back</button>
+                <h2 style={{ fontFamily: "'Syne',sans-serif", fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Pick a Program Day</h2>
+                <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)', marginBottom: 20 }}>Exercises will load automatically into your session.</p>
+
+                {programs.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '24px 12px', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: 12 }}>
+                    <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.5)', marginBottom: 12 }}>You don&apos;t have any saved programs yet.</p>
+                    <button onClick={() => router.push('/dashboard/programs')} style={{
+                      background: 'linear-gradient(135deg,#63ffb4,#63b4ff)', border: 'none',
+                      borderRadius: 8, padding: '8px 16px', fontFamily: "'Syne',sans-serif",
+                      fontSize: 12, fontWeight: 700, color: '#080808', cursor: 'pointer'
+                    }}>Go to Programs →</button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gap: 14 }}>
+                    {programs.map(prog => (
+                      <div key={prog.id} style={{
+                        background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)',
+                        borderRadius: 12, padding: 14
+                      }}>
+                        <p style={{ fontFamily: "'Syne',sans-serif", fontSize: 14, fontWeight: 700, color: '#fff', marginBottom: 10 }}>{prog.name}</p>
+                        <div style={{ display: 'grid', gap: 6 }}>
+                          {groupProgramDays(prog.program_exercises || []).map(([dayLabel, exList]) => (
+                            <button
+                              key={dayLabel}
+                              disabled={startingTemplate}
+                              onClick={() => startFromTemplate(prog, dayLabel, exList)}
+                              style={{
+                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                padding: '9px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.08)',
+                                background: 'rgba(255,255,255,0.03)', color: '#fff', cursor: 'pointer', fontSize: 13
+                              }}
+                            >
+                              <span>{dayLabel}</span>
+                              <span style={{ fontSize: 11, color: '#63ffb4' }}>{exList.length} exercises →</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}
