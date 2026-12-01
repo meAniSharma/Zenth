@@ -11,6 +11,8 @@ export default function WorkoutDetail() {
   const [workout, setWorkout] = useState<Workout | null>(null)
   const [exercises, setExercises] = useState<WorkoutExercise[]>([])
   const [loading, setLoading] = useState(true)
+  const [renaming, setRenaming] = useState(false)
+  const [newName, setNewName] = useState('')
   const supabase = createClient()
   const router = useRouter()
   const params = useParams()
@@ -34,6 +36,21 @@ export default function WorkoutDetail() {
     setWorkout(workoutData)
     setExercises((exercisesData as any) || [])
     setLoading(false)
+  }
+
+  async function handleRename(e: React.FormEvent) {
+    e.preventDefault()
+    if (!workout || !newName.trim()) { setRenaming(false); return }
+    const trimmed = newName.trim()
+    await supabase.from('workouts').update({ name: trimmed }).eq('id', workout.id)
+    setWorkout({ ...workout, name: trimmed })
+    setRenaming(false)
+  }
+
+  async function handleDelete() {
+    if (!workout) return
+    await supabase.from('workouts').delete().eq('id', workout.id)
+    router.push('/dashboard/workouts')
   }
 
   function formatDate(d: string) {
@@ -66,9 +83,34 @@ export default function WorkoutDetail() {
       }}>← Back to Workouts</button>
 
       {/* Header */}
-      <div style={{ marginBottom: 32 }}>
-        <h1 style={{ fontFamily: "'Syne',sans-serif", fontSize: 32, fontWeight: 800, color: '#fff', letterSpacing: -1, marginBottom: 8 }}>{workout.name}</h1>
-        <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.35)' }}>{formatDate(workout.started_at)}</p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 32, flexWrap: 'wrap' }}>
+        <div>
+          {renaming ? (
+            <form onSubmit={handleRename} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <input
+                value={newName}
+                onChange={e => setNewName(e.target.value)}
+                autoFocus
+                style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(99,255,180,0.4)', borderRadius: 10, padding: '8px 14px', color: '#fff', fontSize: 18, outline: 'none' }}
+              />
+              <button type="submit" style={{ background: '#63ffb4', color: '#080808', border: 'none', borderRadius: 10, padding: '8px 16px', fontWeight: 700, cursor: 'pointer' }}>Save</button>
+              <button type="button" onClick={() => setRenaming(false)} style={{ background: 'rgba(255,255,255,0.06)', color: '#fff', border: 'none', borderRadius: 10, padding: '8px 12px', cursor: 'pointer' }}>Cancel</button>
+            </form>
+          ) : (
+            <h1 style={{ fontFamily: "'Syne',sans-serif", fontSize: 32, fontWeight: 800, color: '#fff', letterSpacing: -1, marginBottom: 8 }}>{workout.name}</h1>
+          )}
+          <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.35)' }}>{formatDate(workout.started_at)}</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button onClick={() => { setNewName(workout.name); setRenaming(true) }} style={{
+            background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: 8, padding: '8px 14px', color: 'rgba(255,255,255,0.6)', fontSize: 12, cursor: 'pointer'
+          }}>Rename</button>
+          <button onClick={handleDelete} style={{
+            background: 'rgba(255,99,99,0.08)', border: '1px solid rgba(255,99,99,0.2)',
+            borderRadius: 8, padding: '8px 14px', color: '#ff8a8a', fontSize: 12, cursor: 'pointer'
+          }}>Delete</button>
+        </div>
       </div>
 
       {/* Stats Row */}

@@ -15,6 +15,8 @@ export default function Workouts() {
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [workoutName, setWorkoutName] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
   const supabase = createClient()
   const router = useRouter()
 
@@ -44,6 +46,23 @@ export default function Workouts() {
 
     if (error || !data) return
     router.push(`/dashboard/workouts/active?id=${data.id}`)
+  }
+
+  async function deleteWorkout(e: React.MouseEvent, id: string) {
+    e.stopPropagation()
+    await supabase.from('workouts').delete().eq('id', id)
+    localStorage.removeItem(`zenth-draft-${id}`)
+    setWorkouts(prev => prev.filter(w => w.id !== id))
+  }
+
+  async function saveRename(e: React.FormEvent, id: string) {
+    e.preventDefault()
+    e.stopPropagation()
+    const trimmed = editingName.trim()
+    if (!trimmed) { setEditingId(null); return }
+    await supabase.from('workouts').update({ name: trimmed }).eq('id', id)
+    setWorkouts(prev => prev.map(w => w.id === id ? { ...w, name: trimmed } : w))
+    setEditingId(null)
   }
 
   function formatDate(dateStr: string) {
@@ -95,20 +114,53 @@ export default function Workouts() {
       ) : (
         <div style={{ display: 'grid', gap: 12 }}>
           {workouts.map(workout => (
-            <div key={workout.id} className="workout-card" onClick={() => router.push(`/dashboard/workouts/${workout.id}`)} style={{
-              background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)',
-              borderRadius: 16, padding: '20px 24px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between'
-            }}>
-              <div>
-                <h3 style={{ fontFamily: "'Syne',sans-serif", fontSize: 16, fontWeight: 700, color: '#fff', marginBottom: 4 }}>{workout.name}</h3>
-                <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)' }}>{formatDate(workout.started_at)}</p>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)' }}>{formatDuration(workout.started_at, workout.finished_at)}</p>
-                {!workout.finished_at && (
-                  <span style={{ fontSize: 11, background: 'rgba(99,255,180,0.1)', color: '#63ffb4', padding: '2px 8px', borderRadius: 20, border: '1px solid rgba(99,255,180,0.2)' }}>Active</span>
+            <div
+              key={workout.id}
+              className="workout-card"
+              onClick={() => {
+                if (editingId === workout.id) return
+                router.push(
+                  workout.finished_at
+                    ? `/dashboard/workouts/${workout.id}`
+                    : `/dashboard/workouts/active?id=${workout.id}`
+                )
+              }}
+              style={{
+                background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)',
+                borderRadius: 16, padding: '20px 24px', cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16
+              }}
+            >
+              <div style={{ flex: 1 }}>
+                {editingId === workout.id ? (
+                  <form onSubmit={(e) => saveRename(e, workout.id)} onClick={e => e.stopPropagation()} style={{ display: 'flex', gap: 8, maxWidth: 320 }}>
+                    <input value={editingName} onChange={e => setEditingName(e.target.value)} autoFocus style={{ padding: '6px 10px', fontSize: 14 }} />
+                    <button type="submit" style={{ background: '#63ffb4', color: '#080808', border: 'none', borderRadius: 8, padding: '0 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Save</button>
+                  </form>
+                ) : (
+                  <>
+                    <h3 style={{ fontFamily: "'Syne',sans-serif", fontSize: 16, fontWeight: 700, color: '#fff', marginBottom: 4 }}>{workout.name}</h3>
+                    <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)' }}>{formatDate(workout.started_at)}</p>
+                  </>
                 )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ textAlign: 'right' }}>
+                  <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)' }}>{formatDuration(workout.started_at, workout.finished_at)}</p>
+                  {!workout.finished_at && (
+                    <span style={{ fontSize: 11, background: 'rgba(99,255,180,0.1)', color: '#63ffb4', padding: '2px 8px', borderRadius: 20, border: '1px solid rgba(99,255,180,0.2)' }}>Resume →</span>
+                  )}
+                </div>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setEditingId(workout.id); setEditingName(workout.name) }}
+                  title="Rename"
+                  style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, padding: '6px 10px', color: 'rgba(255,255,255,0.5)', fontSize: 12, cursor: 'pointer' }}
+                >Rename</button>
+                <button
+                  onClick={(e) => deleteWorkout(e, workout.id)}
+                  title="Delete"
+                  style={{ background: 'rgba(255,99,99,0.08)', border: '1px solid rgba(255,99,99,0.2)', borderRadius: 8, padding: '6px 10px', color: '#ff8a8a', fontSize: 12, cursor: 'pointer' }}
+                >Delete</button>
               </div>
             </div>
           ))}
