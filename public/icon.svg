@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#080808"/>
+  <defs>
+    <linearGradient id="zenthGrad" x1="64" y1="64" x2="448" y2="448" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#63ffb4"/>
+      <stop offset="100%" stop-color="#63b4ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="384" height="384" rx="88" fill="url(#zenthGrad)"/>
+  <path d="M256 128L144 208v96l112 80 112-80v-96L256 128z" stroke="#080808" stroke-width="24" stroke-linejoin="round"/>
+  <path d="M256 216v80M216 256h80" stroke="#080808" stroke-width="24" stroke-linecap="round"/>
+</svg>
