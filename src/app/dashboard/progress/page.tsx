@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase'
+import { getMondayDateKey, formatWeekLabel } from '@/lib/date'
 import {
   LineChart, Line, BarChart, Bar, XAxis, YAxis,
   Tooltip, ResponsiveContainer, CartesianGrid
@@ -23,37 +24,37 @@ export default function Progress() {
   async function fetchData() {
     const { data: workouts } = await supabase
       .from('workouts')
-      .select('id, started_at, finished_at')
+      .select('id, started_at, finished_at, workout_exercises(sets(weight, reps))')
       .not('finished_at', 'is', null)
       .order('started_at')
 
     if (!workouts) { setLoading(false); return }
 
-    // Volume per workout
-    const volumeByWorkout: VolumeData[] = []
-    
-    for (const w of workouts) {
-      const { data: sets } = await supabase
-        .from('sets')
-        .select('weight, reps, workout_exercise_id, workout_exercises!inner(workout_id)')
-        .eq('workout_exercises.workout_id', w.id)
-
-      const total = (sets || []).reduce((sum, s) => sum + (s.weight * s.reps), 0)
-      volumeByWorkout.push({
+    // Volume per workout (single joined query)
+    const volumeByWorkout: VolumeData[] = (workouts as any[]).map((w) => {
+      const total = (w.workout_exercises || []).reduce(
+        (sum: number, we: any) =>
+          sum + (we.sets || []).reduce((s: number, set: any) => s + (set.weight || 0) * (set.reps || 0), 0),
+        0
+      )
+      return {
         date: new Date(w.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        volume: total
-      })
-    }
+        volume: total,
+      }
+    })
     setVolumeData(volumeByWorkout)
 
-    // Frequency per week
+    // Frequency per week grouped by Monday date (year-boundary safe)
     const weekMap: Record<string, number> = {}
     for (const w of workouts) {
-      const date = new Date(w.started_at)
-      const week = `W${getWeekNumber(date)}`
-      weekMap[week] = (weekMap[week] || 0) + 1
+      const mondayKey = getMondayDateKey(new Date(w.started_at))
+      weekMap[mondayKey] = (weekMap[mondayKey] || 0) + 1
     }
-    setFrequencyData(Object.entries(weekMap).map(([week, workouts]) => ({ week, workouts })))
+    setFrequencyData(
+      Object.entries(weekMap)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([mondayKey, count]) => ({ week: formatWeekLabel(mondayKey), workouts: count }))
+    )
 
     // PRs — best set per exercise
     const { data: allSets } = await supabase
