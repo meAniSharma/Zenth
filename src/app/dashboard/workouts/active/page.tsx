@@ -17,6 +17,9 @@ function ActiveWorkout() {
   const [selectedGroup, setSelectedGroup] = useState('All')
   const [elapsed, setElapsed] = useState(0)
   const [finishing, setFinishing] = useState(false)
+  const [restSeconds, setRestSeconds] = useState(0)
+  const [restDuration, setRestDuration] = useState(90)
+  const [loaded, setLoaded] = useState(false)
   const startTime = useRef(Date.now())
   const supabase = createClient()
   const router = useRouter()
@@ -30,10 +33,63 @@ function ActiveWorkout() {
     return () => clearInterval(timer)
   }, [])
 
+  useEffect(() => {
+    if (restSeconds <= 0) return
+    const t = setInterval(() => setRestSeconds(s => (s > 0 ? s - 1 : 0)), 1000)
+    return () => clearInterval(t)
+  }, [restSeconds])
+
+  useEffect(() => {
+    if (!workoutId || !loaded) return
+    localStorage.setItem(`zenth-draft-${workoutId}`, JSON.stringify(exercises))
+  }, [exercises, workoutId, loaded])
+
   async function fetchWorkout() {
-    if (!workoutId) return
-    const { data } = await supabase.from('workouts').select('name').eq('id', workoutId).single()
-    if (data) setWorkoutName(data.name)
+    if (!workoutId) { setLoaded(true); return }
+    const [{ data: workoutData }, { data: weData }] = await Promise.all([
+      supabase.from('workouts').select('name').eq('id', workoutId).single(),
+      supabase
+        .from('workout_exercises')
+        .select('id, order_index, exercise:exercises(id, name, muscle_group, equipment), sets(id, set_number, weight, reps, completed)')
+        .eq('workout_id', workoutId)
+        .order('order_index'),
+    ])
+    if (workoutData) setWorkoutName(workoutData.name)
+
+    const draftRaw = localStorage.getItem(`zenth-draft-${workoutId}`)
+    if (draftRaw) {
+      try {
+        const draft = JSON.parse(draftRaw) as WorkoutExercise[]
+        if (Array.isArray(draft) && draft.length > 0) {
+          setExercises(draft)
+          setLoaded(true)
+          return
+        }
+      } catch {}
+    }
+
+    if (weData && weData.length > 0) {
+      const dbLoaded: WorkoutExercise[] = (weData as any[])
+        .filter((we) => we.exercise)
+        .map((we) => ({
+          id: we.id,
+          exercise: we.exercise,
+          sets:
+            we.sets && we.sets.length > 0
+              ? [...we.sets]
+                  .sort((a: any, b: any) => a.set_number - b.set_number)
+                  .map((s: any) => ({
+                    id: s.id,
+                    set_number: s.set_number,
+                    weight: s.weight ? String(s.weight) : '',
+                    reps: s.reps ? String(s.reps) : '',
+                    completed: Boolean(s.completed),
+                  }))
+              : [{ set_number: 1, weight: '', reps: '', completed: false }],
+        }))
+      setExercises(dbLoaded)
+    }
+    setLoaded(true)
   }
 
   async function fetchExercises() {
@@ -69,30 +125,67 @@ function ActiveWorkout() {
   }
 
   function toggleSet(weIdx: number, setIdx: number) {
+    const becomingCompleted = !exercises[weIdx].sets[setIdx].completed
     setExercises(prev => prev.map((e, i) => i === weIdx ? {
       ...e, sets: e.sets.map((s, j) => j === setIdx ? { ...s, completed: !s.completed } : s)
     } : e))
+    if (becomingCompleted) {
+      setRestSeconds(restDuration)
+    }
+  }
+
+  async function moveExercise(weIdx: number, direction: -1 | 1) {
+    const targetIdx = weIdx + direction
+    if (targetIdx < 0 || targetIdx >= exercises.length) return
+    const updated = [...exercises]
+    const [moved] = updated.splice(weIdx, 1)
+    updated.splice(targetIdx, 0, moved)
+    setExercises(updated)
+
+    await Promise.all(
+      updated.map((we, idx) =>
+        supabase.from('workout_exercises').update({ order_index: idx }).eq('id', we.id)
+      )
+    )
+  }
+
+  async function duplicateExercise(weIdx: number) {
+    if (!workoutId) return
+    const source = exercises[weIdx]
+    const { data } = await supabase.from('workout_exercises').insert({
+      workout_id: workoutId,
+      exercise_id: source.exercise.id,
+      order_index: exercises.length
+    }).select().single()
+
+    if (data) {
+      const clonedSets = source.sets.map(s => ({ ...s, id: undefined, completed: false }))
+      setExercises(prev => [...prev, { id: data.id, exercise: source.exercise, sets: clonedSets }])
+    }
   }
 
   async function finishWorkout() {
     if (!workoutId) return
     setFinishing(true)
 
-    for (const we of exercises) {
-      for (const set of we.sets) {
-        if (set.weight || set.reps) {
-          await supabase.from('sets').insert({
-            workout_exercise_id: we.id,
-            set_number: set.set_number,
-            weight: parseFloat(set.weight) || 0,
-            reps: parseInt(set.reps) || 0,
-            completed: set.completed
-          })
-        }
-      }
+    const allSets = exercises.flatMap(we =>
+      we.sets
+        .filter(set => set.weight || set.reps)
+        .map(set => ({
+          workout_exercise_id: we.id,
+          set_number: set.set_number,
+          weight: parseFloat(set.weight) || 0,
+          reps: parseInt(set.reps) || 0,
+          completed: set.completed
+        }))
+    )
+
+    if (allSets.length > 0) {
+      await supabase.from('sets').insert(allSets)
     }
 
     await supabase.from('workouts').update({ finished_at: new Date().toISOString() }).eq('id', workoutId)
+    localStorage.removeItem(`zenth-draft-${workoutId}`)
     router.push('/dashboard/workouts')
   }
 
@@ -147,6 +240,37 @@ function ActiveWorkout() {
       {/* Content */}
       <div style={{ paddingTop: 80, padding: '80px 32px 120px', maxWidth: 800, margin: '0 auto' }}>
 
+        {/* Rest Timer Bar */}
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10,
+          background: restSeconds > 0 ? 'rgba(99,255,180,0.08)' : 'rgba(255,255,255,0.02)',
+          border: `1px solid ${restSeconds > 0 ? 'rgba(99,255,180,0.25)' : 'rgba(255,255,255,0.06)'}`,
+          borderRadius: 12, padding: '10px 16px', marginBottom: 20
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.45)', textTransform: 'uppercase', letterSpacing: 0.5 }}>Rest Timer</span>
+            <span style={{ fontFamily: "'Syne',sans-serif", fontSize: 16, fontWeight: 700, color: restSeconds > 0 ? '#63ffb4' : '#fff', fontVariantNumeric: 'tabular-nums' }}>
+              {restSeconds > 0 ? formatTime(restSeconds) : 'Ready'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {[60, 90, 120].map(sec => (
+              <button key={sec} onClick={() => { setRestDuration(sec); setRestSeconds(sec) }} style={{
+                padding: '4px 10px', borderRadius: 6, fontSize: 11, cursor: 'pointer',
+                border: `1px solid ${restDuration === sec ? 'rgba(99,255,180,0.35)' : 'rgba(255,255,255,0.08)'}`,
+                background: restDuration === sec ? 'rgba(99,255,180,0.1)' : 'transparent',
+                color: restDuration === sec ? '#63ffb4' : 'rgba(255,255,255,0.5)'
+              }}>{sec}s</button>
+            ))}
+            {restSeconds > 0 && (
+              <>
+                <button onClick={() => setRestSeconds(s => s + 15)} style={{ padding: '4px 8px', borderRadius: 6, fontSize: 11, cursor: 'pointer', border: '1px solid rgba(255,255,255,0.1)', background: 'transparent', color: '#fff' }}>+15s</button>
+                <button onClick={() => setRestSeconds(0)} style={{ padding: '4px 8px', borderRadius: 6, fontSize: 11, cursor: 'pointer', border: '1px solid rgba(255,99,99,0.2)', background: 'transparent', color: '#ff8a8a' }}>Skip</button>
+              </>
+            )}
+          </div>
+        </div>
+
         {exercises.length === 0 && (
           <div style={{ textAlign: 'center', padding: '80px 40px', border: '1px dashed rgba(255,255,255,0.08)', borderRadius: 20, marginBottom: 24 }}>
             <p style={{ fontSize: 32, marginBottom: 12 }}>💪</p>
@@ -167,6 +291,23 @@ function ActiveWorkout() {
                 <span style={{ fontSize: 11, color: 'rgba(99,255,180,0.7)', background: 'rgba(99,255,180,0.08)', padding: '2px 8px', borderRadius: 20, border: '1px solid rgba(99,255,180,0.15)' }}>
                   {we.exercise.muscle_group}
                 </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button onClick={() => moveExercise(weIdx, -1)} disabled={weIdx === 0} title="Move up" style={{
+                  padding: '4px 8px', borderRadius: 6, fontSize: 12, cursor: weIdx === 0 ? 'default' : 'pointer',
+                  background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+                  color: weIdx === 0 ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.6)'
+                }}>↑</button>
+                <button onClick={() => moveExercise(weIdx, 1)} disabled={weIdx === exercises.length - 1} title="Move down" style={{
+                  padding: '4px 8px', borderRadius: 6, fontSize: 12, cursor: weIdx === exercises.length - 1 ? 'default' : 'pointer',
+                  background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+                  color: weIdx === exercises.length - 1 ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.6)'
+                }}>↓</button>
+                <button onClick={() => duplicateExercise(weIdx)} title="Duplicate exercise" style={{
+                  padding: '4px 8px', borderRadius: 6, fontSize: 11, cursor: 'pointer',
+                  background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+                  color: 'rgba(255,255,255,0.6)'
+                }}>Duplicate</button>
               </div>
             </div>
 
